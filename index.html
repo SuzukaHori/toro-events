@@ -57,6 +57,9 @@
   button:hover { filter:brightness(.93); }
   button:disabled { opacity:.7; cursor:progress; }
   #err { color:var(--err); font-size:.9rem; text-align:center; min-height:1.6em; margin:10px 0 0; }
+  #wait { display:none; font-weight:700; text-align:center; margin:0 0 22px; }
+  .auto #wait { display:block; }
+  .auto form > :not(.logo):not(#wait) { display:none; }
   @media (prefers-reduced-motion: reduce) { button { transition:none; } }
 </style>
 </head>
@@ -64,6 +67,7 @@
 <div class="band" aria-hidden="true"></div>
 <form id="f">
   <svg class="logo" viewBox="0 0 120 120" aria-hidden="true"><rect x="4" y="4" width="112" height="112" rx="36" fill="#57B585"/><path d="M60 46V33" stroke="#EAF7B8" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M60 34C51 34 42 28 40 17C51 15 60 22 60 34Z" fill="#EAF7B8"/><path d="M60 34C69 34 78 28 80 17C69 15 60 22 60 34Z" fill="#EAF7B8"/><path d="M22 76C22 55 39 45 60 45C81 45 98 55 98 76C98 94 83 102 60 102C37 102 22 94 22 76Z" fill="#FFFDF7"/><circle cx="46" cy="74" r="4" fill="#24352C"/><circle cx="74" cy="74" r="4" fill="#24352C"/><path d="M54 82Q60 88 66 82" stroke="#24352C" stroke-width="3" stroke-linecap="round" fill="none"/><ellipse cx="35" cy="84" rx="7" ry="4.5" fill="#F7AFC0"/><ellipse cx="85" cy="84" rx="7" ry="4.5" fill="#F7AFC0"/></svg>
+  <p id="wait" role="status">開いています…</p>
   <label for="pw">パスワードを入力してください</label>
   <input type="password" id="pw" autocomplete="current-password" aria-describedby="err" autofocus required>
   <label class="show"><input type="checkbox" id="show">パスワードを表示</label>
@@ -81,24 +85,39 @@ async function decrypt(pw) {
   const pt = await crypto.subtle.decrypt({name:"AES-GCM", iv:b64d(IV)}, key, b64d(DATA));
   return new TextDecoder().decode(pt);
 }
-async function open(pw) {
-  const html = await decrypt(pw);
-  document.open(); document.write(html); document.close();
-}
 const pwEl = document.getElementById("pw"), goEl = document.getElementById("go"), errEl = document.getElementById("err");
-document.getElementById("f").addEventListener("submit", async e => {
-  e.preventDefault();
-  if (goEl.disabled) return;
-  errEl.textContent = "";
-  goEl.disabled = true; goEl.textContent = "確認中…";
-  try { await open(pwEl.value); }
-  catch {
-    errEl.textContent = crypto.subtle ? "パスワードが違います" : "このブラウザでは開けません";
-    goEl.disabled = false; goEl.textContent = "開く";
-    pwEl.setAttribute("aria-invalid", "true");
-    pwEl.focus(); pwEl.select();
+{
+  // 一度開けた端末にはパスワードを覚えさせ、次からは入力なしで開く。
+  // 名前を外に出さないよう、ブロックの中に閉じている（開いたあとのページと衝突させない）。
+  const KEY = "toro-events:pw";
+  const recall = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+  const remember = pw => { try { localStorage.setItem(KEY, pw); } catch {} };
+  const forget = () => { try { localStorage.removeItem(KEY); } catch {} };
+  const show = async pw => {
+    const html = await decrypt(pw);
+    remember(pw);
+    document.open(); document.write(html); document.close();
+  };
+  document.getElementById("f").addEventListener("submit", async e => {
+    e.preventDefault();
+    if (goEl.disabled) return;
+    errEl.textContent = "";
+    goEl.disabled = true; goEl.textContent = "確認中…";
+    try { await show(pwEl.value); }
+    catch {
+      errEl.textContent = crypto.subtle ? "パスワードが違います" : "このブラウザでは開けません";
+      goEl.disabled = false; goEl.textContent = "開く";
+      pwEl.setAttribute("aria-invalid", "true");
+      pwEl.focus(); pwEl.select();
+    }
+  });
+  const saved = recall();
+  if (saved && crypto.subtle) {
+    document.body.classList.add("auto");
+    // 覚えていたものが通らなければ（パスワードを変えたあとなど）、消して入力画面に戻す
+    show(saved).catch(() => { forget(); document.body.classList.remove("auto"); pwEl.focus(); });
   }
-});
+}
 pwEl.addEventListener("input", () => { errEl.textContent = ""; pwEl.removeAttribute("aria-invalid"); });
 document.getElementById("show").addEventListener("change", e => { pwEl.type = e.target.checked ? "text" : "password"; });
 </script>
